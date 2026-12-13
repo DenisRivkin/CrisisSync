@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.Button?>
+<?import javafx.scene.control.ComboBox?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.control.TableColumn?>
+<?import javafx.scene.control.TableView?>
+<?import javafx.scene.control.TextField?>
+<?import javafx.scene.layout.BorderPane?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.VBox?>
+
+<BorderPane xmlns="http://javafx.com/javafx" xmlns:fx="http://javafx.com/fxml"
+            fx:controller="client.boundary.EquipmentScreen" prefWidth="900" prefHeight="560">
+    <top>
+        <HBox spacing="8">
+            <padding><Insets top="10" right="10" bottom="10" left="10"/></padding>
+            <Label text="Type"/>
+            <ComboBox fx:id="typeFilterCombo" promptText="All types"/>
+            <Button text="Load" onAction="#onLoadClicked"/>
+        </HBox>
+    </top>
+    <center>
+        <TableView fx:id="equipmentTable">
+            <columns>
+                <TableColumn fx:id="idColumn" text="ID" prefWidth="60"/>
+                <TableColumn fx:id="typeColumn" text="Type" prefWidth="170"/>
+                <TableColumn fx:id="statusColumn" text="Status" prefWidth="120"/>
+                <TableColumn fx:id="stationColumn" text="Station" prefWidth="80"/>
+                <TableColumn fx:id="engineHoursColumn" text="Engine hours" prefWidth="110"/>
+                <TableColumn fx:id="lastUpdateColumn" text="Last status update" prefWidth="190"/>
+                <TableColumn fx:id="versionColumn" text="Version" prefWidth="80"/>
+            </columns>
+        </TableView>
+    </center>
+    <bottom>
+        <VBox spacing="6">
+            <padding><Insets top="10" right="10" bottom="10" left="10"/></padding>
+            <HBox spacing="8">
+                <Label text="New status"/>
+                <ComboBox fx:id="statusCombo"/>
+                <Label text="New station ID"/>
+                <TextField fx:id="stationField" prefWidth="80"/>
+                <Button text="Update" defaultButton="true" onAction="#onUpdateClicked"/>
+            </HBox>
+            <Label fx:id="feedbackLabel" wrapText="true"/>
+        </VBox>
+    </bottom>
+</BorderPane>
