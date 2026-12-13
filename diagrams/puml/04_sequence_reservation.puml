@@ -1,0 +1,499 @@
+@startuml
+' =====================================================================
+' CrisisSync - G06 - Assignment 2
+' Sequence Diagram 1: Resource Package Reservation (ECB)
+'   a) successful reservation + live broadcast (sendToAllClients)
+'   b) race condition - two clients reserve the same equipment concurrently
+'   c) task cancellation
+'   d) task completion report + resource release
+' Every lifeline is an instance of a class in 03_class_ecb.puml and every
+' message is an operation defined on the receiving class (inherited
+' OCSF / braude-ocsf-plus operations included).
+' Notation: ->> asynchronous message over the network, --> reply,
+'           -->> <<create>> (dashed), frames: alt / loop / par only.
+' =====================================================================
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam sequenceMessageAlign left
+skinparam responseMessageBelowArrow true
+skinparam participant {
+  BackgroundColor White
+  BorderColor Black
+}
+
+title Sequence 1 - Reserve Resource Package (incl. Race Condition, Cancellation, Completion)
+
+actor "dispA : Dispatcher" as DA
+boundary "screenA : ReservationScreen" as SA
+control "rccA : ReservationClientController" as CA
+control "clientA : CrisisSyncClient" as OA
+actor "dispB : Dispatcher" as DB2
+boundary "screenB : ReservationScreen" as SB
+control "rccB : ReservationClientController" as CB
+control "clientB : CrisisSyncClient" as OB
+actor "cmdr : FieldCommander" as FC
+boundary "cmdScreen : CommanderTaskScreen" as SC
+control "tcc : TaskClientController" as CC
+control "clientC : CrisisSyncClient" as OC
+control "server : CrisisSyncServer" as SRV
+control "resCtrl : ReservationController" as RC
+control "tcCtrl : TaskCompletionController" as TC
+control "monitor : ServerMonitorController" as MON
+entity "db : DBConnector" as DBC
+entity "taskDao : TaskDAO" as TD
+entity "task : Task" as T
+entity "pkg : ResourcePackage" as PKG
+entity "eqDao : EquipmentDAO" as ED
+entity "crewDao : CrewMemberDAO" as CRD
+entity "auditDao : AuditLogDAO" as AD
+
+' =====================================================================
+alt a) Successful reservation - all resources still Available
+
+  DA -> SA : onReserveClicked()
+  activate SA
+  SA -> CA : requestReservation(taskId, pkg)
+  activate CA
+  CA -> OA : sendRequest(RESERVE_PACKAGE, reservationRequest)
+  activate OA
+  note right of OA : payload ReservationRequest(taskId) with pkg;\nEnhancedClient wraps it in MessageEnvelope.request(),\nsends it with sendToServer() and returns a CompletableFuture
+  OA ->> SRV : handleMessageFromClient(request, connA)
+  deactivate OA
+  deactivate CA
+  deactivate SA
+
+  activate SRV
+  SRV -> RC : reservePackage(request, connA)
+  activate RC
+  note left of RC : EnhancedServer dispatches RESERVE_PACKAGE\nto the RequestHandler registered in registerHandlers()
+  RC -> RC : hasRole(connA, Dispatcher)
+  activate RC
+  deactivate RC
+  note left of RC : role read from the server-side session;\nfalse -> badRequest(request, "Access denied")\nbefore any transaction starts (NFR-04, AT-31)
+  RC -> DBC : beginTransaction()
+  activate DBC
+  DBC --> RC : conn
+  deactivate DBC
+  RC -> TD : findById(conn, taskId)
+  activate TD
+  TD --> RC : task
+  deactivate TD
+  RC -> T : isReservable()
+  activate T
+  T --> RC : true
+  deactivate T
+  RC -> PKG : matches(requirement)
+  activate PKG
+  PKG --> RC : true
+  deactivate PKG
+  note right of PKG : FR-02: required roles and types,\nexactly one Field Commander
+
+  RC -> TD : updateStatus(conn, taskId, Ready, Active)
+  activate TD
+  TD --> RC : 1 row
+  deactivate TD
+  note right of TD : locks the task row first (FR-05);\n0 rows = task no longer Ready
+
+  loop for each equipmentId in pkg.getEquipmentIds(), ascending
+    RC -> ED : updateOptimistic(conn, equipmentId, ReservedForTask, stationId, expectedVersion)
+    activate ED
+    ED --> RC : 1 row
+    deactivate ED
+  end
+  loop for each crewId in pkg.getCrewIds(), ascending
+    RC -> CRD : reserveOptimistic(conn, crewId, expectedVersion)
+    activate CRD
+    CRD --> RC : 1 row
+    deactivate CRD
+  end
+
+  RC -> TD : saveAssignments(conn, taskId, pkg)
+  activate TD
+  deactivate TD
+  create entity "entries : AuditLogEntry" as LOG
+  RC -->> LOG : <<create>>
+  RC -> AD : insertAll(conn, entries)
+  activate AD
+  deactivate AD
+  note right of AD : audit written inside the same\ntransaction (FR-15, AT-17)
+  RC -> DBC : commit(conn)
+  activate DBC
+  deactivate DBC
+  RC -> MON : logEvent(entry)
+  activate MON
+  deactivate MON
+
+  create entity "evt : MessageEnvelope" as EVT
+  RC -->> EVT : <<create>> push(INCIDENT_UPDATED, incidentUpdate)
+  note right of EVT : IncidentUpdate carries the task (Active)\nand its reserved resources (FR-14)
+  RC -> SRV : broadcast(evt)
+  activate SRV
+  SRV -> SRV : sendToAllClients(evt)
+  activate SRV
+  deactivate SRV
+  SRV ->> OA : handleMessageFromServer(evt)
+  activate OA
+  deactivate OA
+  SRV ->> OC : handleMessageFromServer(evt)
+  activate OC
+  deactivate OC
+  SRV ->> OB : handleMessageFromServer(evt)
+  deactivate SRV
+
+  activate OB
+  OB -> CB : onBroadcast(evt)
+  activate CB
+  CB -> SB : onBroadcast(evt)
+  activate SB
+  SB -> SB : refreshResources(resources)
+  activate SB
+  deactivate SB
+  deactivate SB
+  deactivate CB
+  deactivate OB
+  note right of OB : listener registered with\nsubscribe(INCIDENT_UPDATED, rccB) - no polling;\nclients A and C handle evt the same way
+
+  RC --> SRV : response = ok(request, task)
+  deactivate RC
+  SRV ->> OA : handleMessageFromServer(response)
+  deactivate SRV
+  activate OA
+  OA -> CA : onResponse(response)
+  activate CA
+  CA -> SA : showSuccess("Resource package reserved")
+  activate SA
+  deactivate SA
+  deactivate CA
+  deactivate OA
+
+' =====================================================================
+else b) Race condition - clients A and B reserve equipment 101 at the same time
+
+  par client A
+    DA -> SA : onReserveClicked()
+    activate SA
+    SA -> CA : requestReservation(taskId1, pkgA)
+    activate CA
+    CA -> OA : sendRequest(RESERVE_PACKAGE, reservationRequestA)
+    activate OA
+    OA ->> SRV : handleMessageFromClient(reqA, connA)
+    activate SRV
+    deactivate OA
+    deactivate CA
+    deactivate SA
+  else client B
+    DB2 -> SB : onReserveClicked()
+    activate SB
+    SB -> CB : requestReservation(taskId2, pkgB)
+    activate CB
+    CB -> OB : sendRequest(RESERVE_PACKAGE, reservationRequestB)
+    activate OB
+    OB ->> SRV : handleMessageFromClient(reqB, connB)
+    activate SRV
+    deactivate OB
+    deactivate CB
+    deactivate SB
+  end
+  note over SRV : OCSF serves each ConnectionToClient on its own\nthread - both requests run concurrently, no JVM lock
+
+  SRV -> RC : reservePackage(reqA, connA)
+  activate RC
+  SRV -> RC : reservePackage(reqB, connB)
+  activate RC
+  note left of RC : each request first runs the steps of a):\nhasRole, beginTransaction() -> txA / txB,\nfindById, isReservable, matches
+  RC -> TD : updateStatus(txA, taskId1, Ready, Active)
+  activate TD
+  TD --> RC : 1 row
+  deactivate TD
+  RC -> TD : updateStatus(txB, taskId2, Ready, Active)
+  activate TD
+  TD --> RC : 1 row
+  deactivate TD
+  RC -> ED : updateOptimistic(txA, 101, ReservedForTask, stationA, 1)
+  activate ED
+  ED --> RC : 1 row
+  deactivate ED
+  RC -> ED : updateOptimistic(txB, 101, ReservedForTask, stationB, 1)
+  activate ED
+  note right of ED : txB waits: txA holds the InnoDB\nlock on row 101 until it commits
+  RC -> TD : saveAssignments(txA, taskId1, pkgA)
+  activate TD
+  deactivate TD
+  RC -> AD : insertAll(txA, entriesA)
+  activate AD
+  deactivate AD
+  RC -> DBC : commit(txA)
+  activate DBC
+  deactivate DBC
+  ED --> RC : 0 rows
+  deactivate ED
+  note right of ED : lock released, but status and\nversion no longer match (FR-08)
+  RC -> DBC : rollback(txB)
+  activate DBC
+  deactivate DBC
+  note right of DBC : task 2 stays Ready, no partial\npackage remains (FR-06)
+  RC -> ED : findById(txB, 101)
+  activate ED
+  ED --> RC : equipment 101, ReservedForTask
+  deactivate ED
+  RC -> MON : logEvent(entry)
+  activate MON
+  deactivate MON
+  note right of MON : server log: client A LockWon,\nclient B BlockedByConflict
+
+  RC -> SRV : broadcast(evt)
+  activate SRV
+  SRV -> SRV : sendToAllClients(evt)
+  activate SRV
+  deactivate SRV
+  deactivate SRV
+  RC --> SRV : responseA = ok(reqA, task1)
+  deactivate RC
+  RC --> SRV : responseB = conflict(reqB, "Equipment 101 is ReservedForTask")
+  deactivate RC
+  SRV ->> OA : handleMessageFromServer(responseA)
+  activate OA
+  deactivate OA
+  note right of OA : client A shows the success as in a)
+  deactivate SRV
+  SRV ->> OB : handleMessageFromServer(responseB)
+  deactivate SRV
+
+  activate OB
+  OB -> CB : onResponse(responseB)
+  activate CB
+  CB -> SB : showConflictAlert(101, "Equipment 101 is ReservedForTask")
+  activate SB
+  deactivate SB
+  CB -> CB : loadResources(taskId2)
+  activate CB
+  note right of CB : sends LOAD_RESOURCES and shows the\ncurrent state on screenB (FR-07)
+  deactivate CB
+  deactivate CB
+  deactivate OB
+
+' =====================================================================
+else c) Task cancellation
+
+  DA -> SA : onCancelTaskClicked()
+  activate SA
+  SA -> CA : requestTaskCancellation(taskId)
+  activate CA
+  CA -> OA : sendRequest(CANCEL_TASK, taskId)
+  activate OA
+  OA ->> SRV : handleMessageFromClient(request, connA)
+  deactivate OA
+  deactivate CA
+  deactivate SA
+
+  activate SRV
+  SRV -> RC : cancelTask(request, connA)
+  activate RC
+  RC -> RC : hasRole(connA, Dispatcher)
+  activate RC
+  deactivate RC
+  RC -> DBC : beginTransaction()
+  activate DBC
+  DBC --> RC : conn
+  deactivate DBC
+  RC -> TD : findById(conn, taskId)
+  activate TD
+  TD --> RC : task
+  deactivate TD
+  RC -> T : isCancellable()
+  activate T
+  T --> RC : cancellable
+  deactivate T
+
+  alt cancellable = true
+    RC -> TD : findNonFinalDependents(conn, taskId)
+    activate TD
+    TD --> RC : dependentIds
+    deactivate TD
+    loop for each id in taskId and dependentIds
+      RC -> TD : updateStatus(conn, id, currentStatus, Cancelled)
+      activate TD
+      TD --> RC : 1 row
+      deactivate TD
+      RC -> TD : findReservedEquipmentIds(conn, id)
+      activate TD
+      TD --> RC : equipmentIds
+      deactivate TD
+      loop for each equipmentId in equipmentIds
+        RC -> ED : release(conn, equipmentId)
+        activate ED
+        deactivate ED
+      end
+      RC -> TD : findReservedCrewIds(conn, id)
+      activate TD
+      TD --> RC : crewIds
+      deactivate TD
+      loop for each crewId in crewIds
+        RC -> CRD : release(conn, crewId)
+        activate CRD
+        deactivate CRD
+      end
+      RC -> TD : closeAssignments(conn, id)
+      activate TD
+      deactivate TD
+    end
+    RC -> AD : insertAll(conn, entries)
+    activate AD
+    deactivate AD
+    RC -> DBC : commit(conn)
+    activate DBC
+    deactivate DBC
+    RC -> SRV : broadcast(evt)
+    activate SRV
+    SRV -> SRV : sendToAllClients(evt)
+    activate SRV
+    deactivate SRV
+    SRV ->> OB : handleMessageFromServer(evt)
+    deactivate SRV
+    activate OB
+    OB -> CB : onBroadcast(evt)
+    activate CB
+    CB -> SB : onBroadcast(evt)
+    activate SB
+    deactivate SB
+    deactivate CB
+    deactivate OB
+    note right of OB : evt = push(INCIDENT_UPDATED, ...) with the\ncancelled tasks and released resources (FR-14)
+    RC --> SRV : response = ok(request, null)
+  else task already final
+    RC -> DBC : rollback(conn)
+    activate DBC
+    deactivate DBC
+    RC --> SRV : response = badRequest(request, "Task can no longer be cancelled")
+  end
+  deactivate RC
+  SRV ->> OA : handleMessageFromServer(response)
+  deactivate SRV
+  activate OA
+  OA -> CA : onResponse(response)
+  activate CA
+  alt response status OK
+    CA -> SA : showSuccess("Task cancelled")
+    activate SA
+    deactivate SA
+  else response status BAD_REQUEST
+    CA -> SA : showError("Task can no longer be cancelled")
+    activate SA
+    deactivate SA
+  end
+  deactivate CA
+  deactivate OA
+
+' =====================================================================
+else d) Completion report by the assigned Field Commander and release
+
+  FC -> SC : onReportCompletionClicked()
+  activate SC
+  SC -> CC : requestTaskCompletion(taskId, faultyEquipmentIds)
+  activate CC
+  create entity "report : CompletionReport" as REPT
+  CC -->> REPT : <<create>>
+  CC -> OC : sendRequest(COMPLETE_TASK, report)
+  activate OC
+  OC ->> SRV : handleMessageFromClient(request, connC)
+  deactivate OC
+  deactivate CC
+  deactivate SC
+
+  activate SRV
+  SRV -> TC : completeTask(request, connC)
+  activate TC
+  TC -> TC : getUserId(connC)
+  activate TC
+  deactivate TC
+  note right of TC : commanderId comes from the server-side\nsession, never from the payload (FR-11)
+  TC -> DBC : beginTransaction()
+  activate DBC
+  DBC --> TC : conn
+  deactivate DBC
+  TC -> TD : findById(conn, taskId)
+  activate TD
+  TD --> TC : task
+  deactivate TD
+  TC -> T : canBeCompletedBy(commanderId)
+  activate T
+  T --> TC : verified
+  deactivate T
+  note right of T : true only if status = Active and the\ntask's commander is commanderId
+
+  alt verified = true
+    TC -> TD : updateStatus(conn, taskId, Active, Completed)
+    activate TD
+    TD --> TC : 1 row
+    deactivate TD
+    loop for each equipmentId in report.faultyEquipmentIds
+      TC -> ED : markFaulty(conn, equipmentId)
+      activate ED
+      deactivate ED
+    end
+    TC -> TD : findReservedEquipmentIds(conn, taskId)
+    activate TD
+    TD --> TC : equipmentIds
+    deactivate TD
+    loop for each equipmentId in equipmentIds
+      TC -> ED : release(conn, equipmentId)
+      activate ED
+      deactivate ED
+    end
+    note right of ED : release changes only rows still Reserved:\nfaulty equipment stays FaultyInMaintenance (FR-12)
+    TC -> TD : findReservedCrewIds(conn, taskId)
+    activate TD
+    TD --> TC : crewIds
+    deactivate TD
+    loop for each crewId in crewIds
+      TC -> CRD : release(conn, crewId)
+      activate CRD
+      deactivate CRD
+    end
+    TC -> TD : closeAssignments(conn, taskId)
+    activate TD
+    deactivate TD
+    TC -> TD : unblockDependents(conn, taskId)
+    activate TD
+    TD --> TC : unblockedCount
+    deactivate TD
+    note right of TD : Blocked to Ready only when all\npredecessors are Completed (FR-13)
+    TC -> AD : insertAll(conn, entries)
+    activate AD
+    deactivate AD
+    TC -> DBC : commit(conn)
+    activate DBC
+    deactivate DBC
+    TC -> SRV : broadcast(evt)
+    activate SRV
+    SRV -> SRV : sendToAllClients(evt)
+    activate SRV
+    deactivate SRV
+    deactivate SRV
+    TC --> SRV : response = ok(request, null)
+  else verified = false
+    TC -> DBC : rollback(conn)
+    activate DBC
+    deactivate DBC
+    TC --> SRV : response = badRequest(request, "Not the assigned commander or task not Active")
+  end
+  deactivate TC
+  SRV ->> OC : handleMessageFromServer(response)
+  deactivate SRV
+  activate OC
+  OC -> CC : onResponse(response)
+  activate CC
+  alt response status OK
+    CC -> SC : showSuccess("Task completed")
+    activate SC
+    deactivate SC
+  else response status BAD_REQUEST
+    CC -> SC : showError("Not the assigned commander or task not Active")
+    activate SC
+    deactivate SC
+  end
+  deactivate CC
+  deactivate OC
+end
+
+@enduml

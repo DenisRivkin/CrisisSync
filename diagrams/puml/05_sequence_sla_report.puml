@@ -1,0 +1,313 @@
+@startuml
+' =====================================================================
+' CrisisSync - G06 - Assignment 2
+' Sequence Diagram 2: SLA Report Generation and Viewing (ECB)
+'   1. scheduled monthly generation (day 1, 00:05), incl. failure
+'   2. list of stored months
+'   3. viewing reports for different months and on-demand generation
+'      for a selected past month
+' Every lifeline is an instance of a class in 03_class_ecb.puml and every
+' message is an operation defined on the receiving class (inherited
+' OCSF / braude-ocsf-plus operations included).
+' Notation: ->> asynchronous message over the network, --> reply,
+'           -->> <<create>> (dashed), frames: alt / opt / loop only.
+' =====================================================================
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam sequenceMessageAlign left
+skinparam responseMessageBelowArrow true
+skinparam participant {
+  BackgroundColor White
+  BorderColor Black
+}
+
+title Sequence 2 - Generate and View SLA Reports
+
+actor "clock : SystemClock" as TMR
+boundary "scheduler : SLAReportScheduler" as SCH
+actor "admin : SystemAdministrator" as ADM
+boundary "slaScreen : SLAReportScreen" as SS
+control "slaCC : SLAReportClientController" as SCC
+control "client : CrisisSyncClient" as CL
+control "server : CrisisSyncServer" as SRV
+control "slaCtrl : SLAReportController" as RC
+control "monitor : ServerMonitorController" as MON
+entity "slaDao : SLAReportDAO" as RD
+entity "incDao : IncidentDAO" as ID
+entity "inc : Incident" as INC
+
+' =====================================================================
+note across : 1. Scheduled generation for the previous month (FR-16)
+
+TMR -> SCH : onMonthlyTrigger()
+activate SCH
+note right of TMR : fires on day 1 of every month at 00:05
+SCH -> RC : generateMonthlyReport(previousMonth, Scheduled)
+activate RC
+RC -> ID : findEligibleForMonth(previousMonth)
+activate ID
+ID --> RC : incidents
+deactivate ID
+create entity "report : SLAReport" as REP
+RC -->> REP : <<create>>
+loop for each type in IncidentType (5 types)
+  RC -> RC : calculateMetric(type, incidentsOfType)
+  activate RC
+  loop for each inc in incidentsOfType
+    RC -> INC : getSlaDurationMinutes()
+    activate INC
+    INC --> RC : minutes
+    deactivate INC
+  end
+  create entity "metric : SLAMetric" as MET
+  RC -->> MET : <<create>>
+  note right of MET
+    count = incidentsOfType.size()
+    mean = count > 0 ? round(sum / count, 2) : N/A
+  end note
+  deactivate RC
+  RC -> REP : addMetric(metric)
+  activate REP
+  deactivate REP
+end
+RC -> RD : save(report)
+activate RD
+RD --> RC : stored
+deactivate RD
+note right of RD : save() runs in one transaction -\nnothing partial is stored (FR-22, NFR-07)
+
+alt report stored
+  create entity "entry : AuditLogEntry" as LOG
+  RC -->> LOG : <<create>>
+  note right of LOG : actorId = SYSTEM (scheduled generation)
+  RC -> MON : logEvent(entry)
+  activate MON
+  deactivate MON
+  RC --> SCH : report
+else database failure - transaction rolled back
+  create entity "failureEvent : MessageEnvelope" as FEV
+  RC -->> FEV : <<create>> push(SLA_GENERATION_FAILED, previousMonth)
+  RC -> SRV : notifyAdministrators(failureEvent)
+  activate SRV
+  note right of SRV : getSessionManager().sendToGroup("ADMINS", failureEvent):\nonly clients of System Administrators receive the notice (FR-22)
+  SRV ->> CL : handleMessageFromServer(failureEvent)
+  deactivate SRV
+  activate CL
+  CL -> SCC : onBroadcast(failureEvent)
+  activate SCC
+  SCC -> SS : showError("SLA report generation failed - regenerate on demand")
+  activate SS
+  deactivate SS
+  deactivate SCC
+  deactivate CL
+end
+deactivate RC
+deactivate SCH
+
+' =====================================================================
+note across : 2. The administrator opens the SLA Reports screen
+
+ADM -> SS : onScreenOpened()
+activate SS
+SS -> SCC : requestAvailableMonths()
+activate SCC
+SCC -> CL : sendRequest(LIST_SLA_MONTHS, null)
+activate CL
+CL ->> SRV : handleMessageFromClient(request, conn)
+deactivate CL
+deactivate SCC
+deactivate SS
+activate SRV
+SRV -> RC : listAvailableMonths(request, conn)
+activate RC
+note left of RC : dispatched by EnhancedServer to the\nRequestHandler registered for LIST_SLA_MONTHS
+RC -> RC : hasRole(conn, SystemAdministrator)
+activate RC
+deactivate RC
+note right of RC : role read from the server-side session,\nnever from the request (FR-21);\nfalse -> badRequest(request, "Access denied") (NFR-04, AT-25)
+RC -> RD : findAvailableMonths()
+activate RD
+RD --> RC : months
+deactivate RD
+RC --> SRV : response = ok(request, months)
+deactivate RC
+SRV ->> CL : handleMessageFromServer(response)
+deactivate SRV
+activate CL
+CL -> SCC : onResponse(response)
+activate SCC
+SCC -> SS : onData(response)
+activate SS
+SS -> SS : displayAvailableMonths(months)
+activate SS
+deactivate SS
+deactivate SS
+deactivate SCC
+deactivate CL
+
+' =====================================================================
+note across : 3. Viewing reports for different months and on-demand generation
+
+loop for each month the administrator selects
+  ADM -> SS : onMonthSelected(month)
+  activate SS
+  SS -> SCC : requestReport(month)
+  activate SCC
+  SCC -> CL : sendRequest(GET_SLA_REPORT, month)
+  activate CL
+  CL ->> SRV : handleMessageFromClient(request, conn)
+  deactivate CL
+  deactivate SCC
+  deactivate SS
+  activate SRV
+  SRV -> RC : getReport(request, conn)
+  activate RC
+  RC -> RC : hasRole(conn, SystemAdministrator)
+  activate RC
+  deactivate RC
+
+  alt not a System Administrator
+    RC --> SRV : response = badRequest(request, "Access denied")
+    SRV ->> CL : handleMessageFromServer(response)
+    activate CL
+    CL -> SCC : onResponse(response)
+    activate SCC
+    SCC -> SS : showError("Access denied")
+    activate SS
+    deactivate SS
+    deactivate SCC
+    deactivate CL
+  else System Administrator
+    RC -> RD : findByMonth(month)
+    activate RD
+    RD --> RC : storedReport
+    deactivate RD
+
+    alt report stored for the month
+      RC --> SRV : response = ok(request, storedReport)
+      SRV ->> CL : handleMessageFromServer(response)
+      activate CL
+      CL -> SCC : onResponse(response)
+      activate SCC
+      SCC -> SS : onData(response)
+      activate SS
+      SS -> SS : displayReport(storedReport)
+      activate SS
+      deactivate SS
+      deactivate SS
+      deactivate SCC
+      deactivate CL
+    else no report stored for the month
+      RC --> SRV : response = notFound(request, "No report yet - generate on demand")
+      SRV ->> CL : handleMessageFromServer(response)
+      activate CL
+      CL -> SCC : onResponse(response)
+      activate SCC
+      SCC -> SS : showError("No stored report for the selected month")
+      activate SS
+      deactivate SS
+      deactivate SCC
+      deactivate CL
+
+      opt the administrator requests on-demand generation
+        ADM -> SS : onGenerateClicked()
+        activate SS
+        SS -> SCC : requestOnDemandReport(month)
+        activate SCC
+        SCC -> CL : sendRequest(GENERATE_SLA_REPORT, month)
+        activate CL
+        CL ->> SRV : handleMessageFromClient(request2, conn)
+        activate SRV
+        deactivate CL
+        deactivate SCC
+        deactivate SS
+        SRV -> RC : requestOnDemandReport(request2, conn)
+        activate RC
+        RC -> RC : hasRole(conn, SystemAdministrator)
+        activate RC
+        deactivate RC
+        note right of RC : checked again: a crafted OCSF message can\nreach this handler without the GUI (AT-25)
+
+        alt administrator and past month
+          RC -> RC : generateMonthlyReport(month, OnDemand)
+          activate RC
+          RC -> ID : findEligibleForMonth(month)
+          activate ID
+          ID --> RC : incidents
+          deactivate ID
+          create entity "onDemandReport : SLAReport" as REP2
+          RC -->> REP2 : <<create>>
+          loop for each type in IncidentType (5 types)
+            RC -> RC : calculateMetric(type, incidentsOfType)
+            activate RC
+            deactivate RC
+            RC -> REP2 : addMetric(metric)
+            activate REP2
+            deactivate REP2
+          end
+          RC -> RD : save(onDemandReport)
+          activate RD
+          RD --> RC : result
+          deactivate RD
+          note right of RD : one transaction - nothing partial\nis stored (FR-22, FR-23, AT-27)
+          deactivate RC
+          alt report stored
+            RC --> SRV : response2 = ok(request2, onDemandReport)
+            SRV ->> CL : handleMessageFromServer(response2)
+            activate CL
+            CL -> SCC : onResponse(response2)
+            activate SCC
+            SCC -> SS : onData(response2)
+            activate SS
+            SS -> SS : displayReport(onDemandReport)
+            activate SS
+            deactivate SS
+            SS --> ADM : SLA table (count and mean minutes per incident type)
+            deactivate SS
+            deactivate SCC
+            deactivate CL
+          else database failure - transaction rolled back
+            RC --> SRV : response2 = error(request2, "SLA report generation failed")
+            SRV ->> CL : handleMessageFromServer(response2)
+            activate CL
+            CL -> SCC : onResponse(response2)
+            activate SCC
+            SCC -> SS : showError("SLA report generation failed - try again later")
+            activate SS
+            deactivate SS
+            deactivate SCC
+            deactivate CL
+          end
+        else administrator and current or future month
+          RC --> SRV : response2 = badRequest(request2, "Only past months can be reported")
+          SRV ->> CL : handleMessageFromServer(response2)
+          activate CL
+          CL -> SCC : onResponse(response2)
+          activate SCC
+          SCC -> SS : showError("Only past months can be reported")
+          activate SS
+          deactivate SS
+          deactivate SCC
+          deactivate CL
+        else not a System Administrator
+          RC --> SRV : response2 = badRequest(request2, "Access denied")
+          SRV ->> CL : handleMessageFromServer(response2)
+          activate CL
+          CL -> SCC : onResponse(response2)
+          activate SCC
+          SCC -> SS : showError("Access denied")
+          activate SS
+          deactivate SS
+          deactivate SCC
+          deactivate CL
+        end
+        deactivate RC
+        deactivate SRV
+      end
+    end
+  end
+  deactivate RC
+  deactivate SRV
+end
+
+@enduml

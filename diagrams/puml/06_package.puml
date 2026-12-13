@@ -1,0 +1,110 @@
+@startuml
+' =====================================================================
+' CrisisSync - G06 - Assignment 2
+' Package Diagram - layered architecture, acyclic dependencies
+'   <<import>> : public package import (types re-used in public API)
+'   <<access>> : private package import (internal use only)
+' =====================================================================
+set separator none
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam packageStyle folder
+skinparam package {
+  BackgroundColor White
+  BorderColor Black
+}
+
+title CrisisSync - Package Diagram
+
+package "Client Tier (G06_Prototype_Client.jar)" {
+  package "client.boundary" as CB {
+  }
+  package "client.control" as CC {
+  }
+}
+
+package "Shared (packaged in both JARs)" {
+  package "common.protocol" as CP {
+  }
+  package "common.entity" as CE {
+  }
+}
+
+package "Server Tier (G06_Prototype_Server.jar)" {
+  package "server.boundary" as SB {
+  }
+  package "server.control" as SC {
+  }
+  package "server.dao" as SD {
+  }
+}
+
+package "Infrastructure" {
+  package "javafx" as FX {
+  }
+  package "jdbc (java.sql + MySQL Connector/J)" as JD {
+  }
+}
+
+package "braude-ocsf-plus 2.0.0 (course-provided Maven module, packaged in both JARs)" {
+  package "il.ac.braude.ocsfplus.client" as OPC {
+  }
+  package "il.ac.braude.ocsfplus.server" as OPS {
+  }
+  package "il.ac.braude.ocsfplus.protocol" as OPP {
+  }
+  package "ocsf.client" as OCL {
+  }
+  package "ocsf.server" as OSV {
+  }
+}
+
+' ---- Client tier ----
+CB ..> CC : <<import>>
+CB ..> FX : <<import>>
+CB ..> CE : <<import>>
+CB ..> OPP : <<import>>
+CC ..> OPC : <<import>>
+CC ..> OPP : <<import>>
+CC ..> CP : <<import>>
+CC ..> FX : <<access>>
+CC ..> CE : <<import>>
+
+' ---- Shared ----
+CP ..> CE : <<import>>
+
+' ---- Server tier ----
+SB ..> SC : <<import>>
+SB ..> FX : <<import>>
+SB ..> CE : <<import>>
+SC ..> OPS : <<import>>
+SC ..> OPP : <<import>>
+SC ..> OSV : <<import>>
+SC ..> CP : <<import>>
+SC ..> CE : <<import>>
+SC ..> SD : <<access>>
+SC ..> JD : <<access>>
+SD ..> CE : <<import>>
+SD ..> JD : <<import>>
+
+' ---- braude-ocsf-plus (provided, shown for completeness) ----
+OPC ..> OCL : <<import>>
+OPC ..> OPP : <<import>>
+OPS ..> OSV : <<import>>
+OPS ..> OPP : <<import>>
+
+note bottom of SC
+  Dependencies point downward only (acyclic).
+  client.control uses javafx only for Platform.runLater()
+  (<<access>>), to hand responses and pushes to the UI thread.
+  Control -> Boundary notifications use the abstract
+  observers ClientView (client.control) and
+  MonitorView (server.control), so control packages
+  never depend on boundary packages.
+  All messages are MessageEnvelope objects of
+  braude-ocsf-plus; client.control no longer imports
+  the OCSF core directly. server.control still imports
+  ocsf.server for ConnectionToClient and the inherited
+  sendToAllClients() used for live broadcast.
+end note
+@enduml

@@ -1,0 +1,119 @@
+@startuml
+' =====================================================================
+' CrisisSync - G06 - Assignment 2
+' Activity Diagram 2: Generate SLA Report and View It (UC36)
+' Requirements: FR-16 .. FR-23 (REQUIREMENTS.md, section 1.3)
+' Partitions: external actors (Actor) vs. server-side controller (Controller)
+' One generation flow serves both the scheduled and the on-demand trigger.
+' The five metrics are calculated in sequence inside one transaction.
+' Import notes (VP PlantUML plugin): no empty if/else branches (they lose
+' control flows on import); every while loop has a backward action.
+' =====================================================================
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam activity {
+  BackgroundColor White
+  BorderColor Black
+  DiamondBackgroundColor White
+  DiamondBorderColor Black
+}
+skinparam swimlane {
+  BorderColor Black
+  TitleFontStyle bold
+}
+
+title Process 2 - Generate SLA Compliance Report and View It
+
+|SystemClock (Actor)|
+|SLAReportController (Controller)|
+|SystemAdministrator (Actor)|
+
+|SLAReportController (Controller)|
+start
+if (Trigger?) then ([monthly trigger])
+  |SystemClock (Actor)|
+  :Fire the monthly SLA trigger (day 1 of the month, 00:05 Asia/Jerusalem) (FR-16);
+  |SLAReportController (Controller)|
+  :Set the reporting month to the previous calendar month (internal trigger, no user role check);
+else ([System Administrator request])
+  |SystemAdministrator (Actor)|
+  :Open the SLA Reports screen, select a reporting month and an action;
+  |SLAReportController (Controller)|
+  :Read the requester's role from the server-side session;
+  if (Requester is a System Administrator?) then ([no])
+    :Reject the request with Access Denied, without disclosing or generating a report (FR-21, NFR-04);
+    |SystemAdministrator (Actor)|
+    :View the error message;
+    stop
+  else ([yes])
+    |SLAReportController (Controller)|
+    if (Requested action?) then ([view a stored report])
+      :Load the stored report of the selected month;
+      |SystemAdministrator (Actor)|
+      :View the SLA table: five incident-type rows with count and mean minutes or N/A;
+      stop
+    else ([generate a report])
+      |SLAReportController (Controller)|
+      if (Selected month is a past month?) then ([no: current or future month])
+        :Reject the request - only past months can be reported (FR-17);
+        |SystemAdministrator (Actor)|
+        :View the error message;
+        stop
+      else ([yes])
+        |SLAReportController (Controller)|
+        :Set the reporting month to the selected past month (FR-17, FR-23);
+      endif
+    endif
+  endif
+endif
+
+|SLAReportController (Controller)|
+:Begin one transaction;
+if (A report for the month is already stored?) then ([yes])
+  :Roll back the transaction and keep the stored report (no duplicate);
+else ([no])
+  :Collect the eligible incidents whose last task finalization falls in the reporting month (not Cancelled, at least one task, all tasks final) (FR-19);
+  while (Another of the five incident types to calculate?) is ([yes])
+    if (Eligible incidents of this type exist?) then ([yes])
+      :Set the count and the mean minutes from incident opening to the last task finalization, rounded to 2 decimals (FR-18, FR-20);
+    else ([no])
+      :Set count 0 and mean N/A (FR-20);
+    endif
+  ' backward (not a plain action): the VP PlantUML plugin throws a
+  ' NullPointerException on a while loop without a backward action
+  backward :Take the next incident type;
+  endwhile ([no])
+  :Store the report with its reporting month and generation timestamp (UNIQUE reporting month);
+  :Write an audit log entry (actor SYSTEM or the administrator);
+  if (Generation, storage and commit succeeded?) then ([yes])
+    :Commit the transaction;
+  else ([no: SQLException, UNIQUE violation or failed commit])
+    :Roll back - no partial report is stored (FR-22);
+    if (UNIQUE violation: a concurrent run stored the month first?) then ([yes])
+      :Keep the stored report (no duplicate record);
+    else ([no: generation failure])
+      :Notify the System Administrators of the generation failure;
+      |SystemAdministrator (Actor)|
+      :View the generation-failure notice (FR-22);
+      note right
+        Recovery (FR-23): after service is restored the
+        administrator requests on-demand generation for
+        that past month; exactly one report is then stored.
+      end note
+      stop
+    endif
+  endif
+endif
+
+|SLAReportController (Controller)|
+if (Which trigger started the generation?) then ([System Administrator request])
+  :Return the report of the selected month;
+  |SystemAdministrator (Actor)|
+  :View the SLA table (count and mean minutes per incident type);
+else ([monthly trigger])
+  |SLAReportController (Controller)|
+  :Keep the report available for authorized viewing (FR-17);
+endif
+stop
+
+@enduml

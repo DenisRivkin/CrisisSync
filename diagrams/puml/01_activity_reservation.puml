@@ -1,0 +1,181 @@
+@startuml
+' =====================================================================
+' CrisisSync - G06 - Assignment 2
+' Activity Diagram 1: Reserve Resource Package for a Task (UC46, UC47),
+'                     Report Task Completion and Release Resources (UC55)
+' Requirements: FR-01 .. FR-15 (REQUIREMENTS.md)
+' Partitions: external actors (Actor) vs. server-side controllers (Controller)
+' Every decision has a guard on each outgoing branch. Steps inside one
+' JDBC transaction run in sequence; Fork/Join is used only after the commit.
+' Import notes (VP PlantUML plugin): no empty if/else branches and no
+' repeat loops (both lose control flows on import); every while loop
+' has a backward action (a while loop without one throws an exception).
+' =====================================================================
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam activity {
+  BackgroundColor White
+  BorderColor Black
+  DiamondBackgroundColor White
+  DiamondBorderColor Black
+}
+skinparam swimlane {
+  BorderColor Black
+  TitleFontStyle bold
+}
+
+title Process 1 - Reserve Resource Package, Report Task Completion and Release Resources
+
+|Dispatcher (Actor)|
+|ReservationController (Controller)|
+|FieldCommander (Actor)|
+|TaskCompletionController (Controller)|
+
+' ---------------------------------------------------------------------
+' Part 1 - reservation (manual UC46 / automatic UC47)
+' ---------------------------------------------------------------------
+|Dispatcher (Actor)|
+start
+:Open the details screen of a Ready task;
+if (Reservation mode?) then ([manual])
+  :Select a resource package;
+else ([automatic])
+  :Select a ranking criterion and request automatic allocation;
+endif
+:Submit the reservation request;
+
+|ReservationController (Controller)|
+:Read the requester's role from the server-side session;
+if (Requester is a Dispatcher?) then ([no])
+  :Reject the request: no transaction is opened, no task or resource changes (FR-01, NFR-04);
+  |Dispatcher (Actor)|
+  :View the rejection reason;
+  stop
+else ([yes])
+  |ReservationController (Controller)|
+  if (Task is Ready and all predecessors are Completed?) then ([no])
+    :Reject the request without changing any task or resource (FR-01);
+    |Dispatcher (Actor)|
+    :View the rejection reason;
+    stop
+  else ([yes])
+    |ReservationController (Controller)|
+    if (Request mode?) then ([automatic])
+      :Rank the available candidates of each required role and type with the selected strategy (FR-09);
+      :Build a package from the top-ranked candidates;
+    else ([manual])
+      :Take the package selected by the Dispatcher;
+    endif
+    if (Package matches the required roles, types and quantities and contains exactly one Field Commander?) then ([no])
+      :Reject the package without changing any task or resource (FR-02);
+      |Dispatcher (Actor)|
+      :View the rejection reason;
+      stop
+    else ([yes])
+      |ReservationController (Controller)|
+      :Begin one transaction;
+      :Lock the task row, then the resource rows in ascending ID order (FR-05);
+    endif
+  endif
+endif
+
+|ReservationController (Controller)|
+while (Automatic mode, a resource was lost to a concurrent reservation and an alternative is left (max. 2 attempts)?) is ([yes])
+  :Roll back the whole transaction (FR-06);
+  :Replace each lost resource with the next-ranked available candidate of the same role or type (FR-10);
+  ' backward (not a plain action): the VP PlantUML plugin throws a
+  ' NullPointerException on a while loop without a backward action
+  backward :Begin a new transaction and lock all rows again;
+endwhile ([no])
+if (Inside the transaction: task still Ready, predecessors Completed and every resource still Available?) then ([no: a resource was taken or the task changed])
+  :Roll back the whole transaction: the task stays Ready, no resource changes (FR-06, FR-08);
+  :Return a Conflict with the conflicting resource ID and its current status (FR-03, FR-07);
+  |Dispatcher (Actor)|
+  :View the Conflict Alert and the resource list reloaded from the server;
+  stop
+else ([yes])
+  |ReservationController (Controller)|
+  :Reserve every resource, save the resource assignments of the task and set the task from Ready to Active (FR-05);
+  :Write one audit entry per task and resource state change (FR-15);
+endif
+if (Every reservation statement and the commit succeeded?) then ([no: SQLException or failed commit])
+  :Roll back the reservation transaction (FR-06);
+  |Dispatcher (Actor)|
+  :View the reservation failure message;
+  stop
+else ([yes])
+  |ReservationController (Controller)|
+  :Commit the reservation transaction;
+endif
+
+fork
+  :Push an incident update with the task and its resources to all connected stations (sendToAllClients, FR-14);
+fork again
+  :Return the confirmation to the requesting Dispatcher;
+end fork
+note right
+  Steps inside one JDBC transaction run sequentially
+  on a single Connection; parallel work (Fork/Join)
+  starts only after the commit.
+end note
+
+|Dispatcher (Actor)|
+:View the confirmation - task is Active;
+
+' ---------------------------------------------------------------------
+' Part 2 - completion report and release (UC55)
+' ---------------------------------------------------------------------
+|FieldCommander (Actor)|
+:Carry out the task in the field;
+:Report completion of the assigned task and list equipment that broke during the task;
+
+|TaskCompletionController (Controller)|
+:Read the reporter's user ID from the server-side session;
+:Begin one transaction and lock the task row;
+if (Task is Active and the reporter is its assigned Field Commander?) then ([no])
+  :Roll back and reject the report without changing any task or resource (FR-11, NFR-04);
+  |FieldCommander (Actor)|
+  :View the rejection reason for the report;
+  stop
+else ([yes])
+  |TaskCompletionController (Controller)|
+  :Set the task to Completed and record the completion timestamp (FR-12);
+  :Mark the listed equipment FaultyInMaintenance;
+  :Release crew and equipment still reserved for the task to Available;
+  note right
+    The release changes only rows that are still
+    Reserved: equipment already FaultyInMaintenance
+    keeps that status (FR-12).
+  end note
+  :Find the Blocked tasks that depend on the completed task;
+  while (Another Blocked dependent task to check?) is ([yes])
+    if (All predecessors of the dependent task are Completed?) then ([yes])
+      :Change the dependent task from Blocked to Ready (FR-13);
+    else ([no])
+      :Keep the dependent task Blocked;
+    endif
+  backward :Take the next dependent task;
+  endwhile ([no])
+  :Write one audit entry per changed task and resource (FR-15);
+endif
+if (Every completion statement and the commit succeeded?) then ([no: SQLException or failed commit])
+  :Roll back: the task stays Active, no resource changes;
+  |FieldCommander (Actor)|
+  :View the failure message for the report;
+  stop
+else ([yes])
+  |TaskCompletionController (Controller)|
+  :Commit the completion transaction;
+endif
+
+fork
+  :Push an incident update with the completed task, the released resources and the unblocked tasks to all connected stations (sendToAllClients, FR-14);
+fork again
+  :Return the confirmation to the Field Commander;
+end fork
+
+|FieldCommander (Actor)|
+:View the confirmation - task is Completed;
+stop
+
+@enduml
