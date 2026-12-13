@@ -32,3 +32,9 @@ G06_PartA_Refactoring_Plan.md
 *.log
 .DS_Store
 Thumbs.db
+
+# ---- Local-only folders and files (not part of the repository) ----
+Context for claude/
+diagrams/puml/_original_drafts/
+הוראות_commits_לצוות.md
+*.zip
