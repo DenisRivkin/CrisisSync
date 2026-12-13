@@ -1,38 +1,91 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
-         http://maven.apache.org/xsd/maven-4.0.0.xsd">
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>com.crisissync</groupId>
-    <artifactId>CrisisSync</artifactId>
+    <groupId>il.ac.braude.g06</groupId>
+    <artifactId>crisissync-parent</artifactId>
     <version>1.0-SNAPSHOT</version>
     <packaging>pom</packaging>
 
+    <name>CrisisSync - G06 - Assignment 2 Prototype (Multi-Module)</name>
+
+    <!-- See docs/adr/0005-maven-multi-module.md -->
     <modules>
-        <module>shared</module>
-        <module>server</module>
-        <module>client</module>
+        <!-- Course-provided communication framework, copied UNCHANGED (version 2.0.0) -->
+        <module>braude-ocsf-plus</module>
+        <!-- common.entity + common.protocol: packaged in both JARs -->
+        <module>crisissync-common</module>
+        <!-- server.boundary / server.control / server.dao: the ONLY module that depends on MySQL -->
+        <module>crisissync-server</module>
+        <!-- client.boundary / client.control -->
+        <module>crisissync-client</module>
     </modules>
 
     <properties>
-        <maven.compiler.source>25</maven.compiler.source>
-        <maven.compiler.target>25</maven.compiler.target>
-        <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <maven.compiler.release>25</maven.compiler.release>
+        <junit.version>5.11.4</junit.version>
+        <!-- Tests tagged "db" need a running MySQL. They are skipped by default and run with: mvn verify -Pdb-tests -->
+        <test.excludedGroups>db</test.excludedGroups>
     </properties>
 
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>il.ac.braude</groupId>
+                <artifactId>braude-ocsf-plus</artifactId>
+                <version>2.0.0</version>
+            </dependency>
+            <dependency>
+                <groupId>il.ac.braude.g06</groupId>
+                <artifactId>crisissync-common</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.mysql</groupId>
+                <artifactId>mysql-connector-j</artifactId>
+                <version>9.5.0</version>
+            </dependency>
+            <dependency>
+                <groupId>org.junit.jupiter</groupId>
+                <artifactId>junit-jupiter</artifactId>
+                <version>${junit.version}</version>
+                <scope>test</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <!-- NOTE: no org.openjfx dependency. JavaFX (incl. javafx.fxml) comes from BellSoft Liberica Full JDK 25. -->
+
     <build>
-        <plugins>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-compiler-plugin</artifactId>
-                <version>3.13.0</version>
-                <configuration>
-                    <release>25</release>
-                </configuration>
-            </plugin>
-        </plugins>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <version>3.5.2</version>
+                    <configuration>
+                        <excludedGroups>${test.excludedGroups}</excludedGroups>
+                    </configuration>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-shade-plugin</artifactId>
+                    <version>3.6.0</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
     </build>
+
+    <profiles>
+        <profile>
+            <!-- mvn verify -Pdb-tests : also runs the race-condition and integration tests against MySQL -->
+            <id>db-tests</id>
+            <properties>
+                <test.excludedGroups>none</test.excludedGroups>
+            </properties>
+        </profile>
+    </profiles>
 </project>
