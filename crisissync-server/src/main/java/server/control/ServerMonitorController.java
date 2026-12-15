@@ -66,7 +66,7 @@ public class ServerMonitorController {
             return;
         }
         try {
-            toClose.close();
+            toClose.shutdown();
         } catch (IOException ignored) {
             // the port is released anyway
         }
@@ -145,7 +145,8 @@ public class ServerMonitorController {
         return null;
     }
 
-    private void logSystem(String message) {
+    /** A server event line (also used by CrisisSyncServer). */
+    void logSystem(String message) {
         view.appendLogLine(AuditLogEntry.TIME_FORMAT.format(LocalDateTime.now()) + "  SERVER    " + message);
     }
 
