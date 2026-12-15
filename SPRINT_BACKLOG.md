@@ -126,20 +126,20 @@ Derived from the Use Cases and requirements of Assignment 1 (`REQUIREMENTS.md`) 
 
 | Task | Description | PBI | Owner | Est. (h) | Status |
 |---|---|---|---|---|---|
-| T4.0a | Maven multi-module skeleton (`braude-ocsf-plus`, `crisissync-common`, `-server`, `-client`), shade plugin, `db-tests` profile | PBI-05, PBI-12 | M1 | 3 | In review |
-| T4.0b | `common.entity` / `common.protocol` classes (carried over T3.1) | PBI-07 | M3 | 4 | In review |
-| T4.0c | `DBConnector`, `EquipmentDAO.findAll(filter)` / `findById` (carried over T3.4) | PBI-08 | M2 | 3 | In review |
-| T4.0d | `EquipmentDAO.updateOptimistic` + server `EquipmentController` with audit entries and Conflict path (carried over T3.5) | PBI-08 | M2 | 6 | In review |
-| T4.0e | Concurrency test on item 101, `@Tag("db")` (carried over T3.6) | PBI-08 | M2 | 2 | In review |
-| T4.0f | `CrisisSyncServer` (extends `EnhancedServer`): handlers, hooks, `broadcast` → `sendToAllClients` (carried over T3.2) | PBI-07 | M3 | 5 | In review |
-| T4.0g | Server Monitor: FXML screen, `ServerMonitorController`, DB fields, Start/Stop, client table, colored log (carried over T3.3) | PBI-07 | M1 | 6 | In review |
-| T4.0h | `CrisisSyncClient`, `ClientSessionController` and FXML connection screen (carried over T3.7) | PBI-10 | M3, M4 | 4 | In review |
-| T4.1 | Equipment `TableView`, type filter, update form (`ComboBox` status, station ID) | PBI-10 | M4 | 6 | In review |
-| T4.2 | Green success message and red Conflict Alert dialogs | PBI-10 | M4 | 2 | In review |
-| T4.3 | Broadcast after every committed update; client-side refresh without polling | PBI-09 | M3 | 5 | In review |
-| T4.4 | 4-station LAN test: connect / disconnect, READ, WRITE + sync, race drill; verify in MySQL Workbench | PBI-11 | All | 6 | Planned |
-| T4.5 | Apply the class-diagram changes of ADR-0004 / ADR-0008 in Visual Paradigm; lay out the Class and Package diagrams (carried over T2.6); export all PNGs (incl. `03_class_ecb.png`, `06_package.png`); finalize documentation | PBI-12 | M1 | 3 | In review |
-| T4.6 | Build `G06_Prototype_Server.jar` and `G06_Prototype_Client.jar`; create `G06_Assignment2.zip` (5 files) | PBI-12 | M1 | 2 | Planned |
+| T4.0a | Maven multi-module skeleton (`braude-ocsf-plus`, `crisissync-common`, `-server`, `-client`), shade plugin, `db-tests` profile | PBI-05, PBI-12 | M1 | 3 | Done |
+| T4.0b | `common.entity` / `common.protocol` classes (carried over T3.1) | PBI-07 | M3 | 4 | Done |
+| T4.0c | `DBConnector`, `EquipmentDAO.findAll(filter)` / `findById` (carried over T3.4) | PBI-08 | M2 | 3 | Done |
+| T4.0d | `EquipmentDAO.updateOptimistic` + server `EquipmentController` with audit entries and Conflict path (carried over T3.5) | PBI-08 | M2 | 6 | Done |
+| T4.0e | Concurrency test on item 101, `@Tag("db")` (carried over T3.6) | PBI-08 | M2 | 2 | Done |
+| T4.0f | `CrisisSyncServer` (extends `EnhancedServer`): handlers, hooks, `broadcast` → `sendToAllClients` (carried over T3.2) | PBI-07 | M3 | 5 | Done |
+| T4.0g | Server Monitor: FXML screen, `ServerMonitorController`, DB fields, Start/Stop, client table, colored log (carried over T3.3) | PBI-07 | M1 | 6 | Done |
+| T4.0h | `CrisisSyncClient`, `ClientSessionController` and FXML connection screen (carried over T3.7) | PBI-10 | M3, M4 | 4 | Done |
+| T4.1 | Equipment `TableView`, type filter, update form (`ComboBox` status, station ID) | PBI-10 | M4 | 6 | Done |
+| T4.2 | Green success message and red Conflict Alert dialogs | PBI-10 | M4 | 2 | Done |
+| T4.3 | Broadcast after every committed update; client-side refresh without polling | PBI-09 | M3 | 5 | Done |
+| T4.4 | 4-station LAN test: connect / disconnect, READ, WRITE + sync, race drill; verify in MySQL Workbench (run on 15.12 with the stations in different locations, connected over a Tailscale VPN) | PBI-11 | All | 6 | Done |
+| T4.5 | Apply the class-diagram changes of ADR-0004 / ADR-0008 in Visual Paradigm; lay out the Class and Package diagrams (carried over T2.6); export all PNGs (incl. `03_class_ecb.png`, `06_package.png`); finalize documentation | PBI-12 | M1 | 3 | Done |
+| T4.6 | Build `G06_Prototype_Server.jar` and `G06_Prototype_Client.jar`; create `G06_Assignment2.zip` (5 files) | PBI-12 | M1 | 2 | Done |
 | T4.7 | Defense rehearsal: each member explains the model and code and performs a live change | — | All | 3 | Planned |
 
 ### Sprint 5 (forecast) — 18.12 – 24.12
